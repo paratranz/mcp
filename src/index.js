@@ -17,7 +17,8 @@ if (!token) {
 const client = new ParatranzClient({
   baseUrl: process.env.PARATRANZ_API_BASE || DEFAULT_BASE_URL,
   token,
-  timeoutMs: Number(process.env.PARATRANZ_TIMEOUT_MS) || 60000
+  timeoutMs: Number(process.env.PARATRANZ_TIMEOUT_MS) || 60000,
+  signedEdits: ['1', 'true'].includes(process.env.PARATRANZ_SIGNED_EDITS?.toLowerCase())
 })
 
 const server = new McpServer({

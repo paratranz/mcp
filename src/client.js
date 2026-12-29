@@ -1,4 +1,5 @@
 import {ApiError} from './errors.js'
+import {WebSession} from './web-session.js'
 
 const DEFAULT_TIMEOUT = 60000
 
@@ -7,12 +8,20 @@ export class ParatranzClient {
   #token
   #timeoutMs
   #fetch
+  #session = null
 
-  constructor({baseUrl, token, timeoutMs = DEFAULT_TIMEOUT, fetchImpl = globalThis.fetch}) {
+  constructor({baseUrl, token, timeoutMs = DEFAULT_TIMEOUT, fetchImpl = globalThis.fetch, signedEdits = false}) {
     this.#baseUrl = String(baseUrl).replace(/\/+$/, '')
     this.#token = token
     this.#timeoutMs = timeoutMs
     this.#fetch = fetchImpl
+    if (signedEdits) {
+      this.#session = new WebSession({baseUrl: this.#baseUrl, token, timeoutMs, fetchImpl})
+    }
+  }
+
+  get signedEdits() {
+    return this.#session !== null
   }
 
   #buildUrl(path, query) {
@@ -33,10 +42,9 @@ export class ParatranzClient {
     return url
   }
 
-  async request(method, path, {query, body, formData, redirect = 'follow'} = {}) {
-    const headers = {
-      Authorization: `Bearer ${this.#token}`
-    }
+  async request(method, path, {query, body, formData, redirect = 'follow', sid} = {}) {
+    // 会话与 Token 二选一，避免服务端按 Token 识别而记为导入
+    const headers = sid ? {Cookie: `sid=${sid}`} : {Authorization: `Bearer ${this.#token}`}
 
     let payload
     if (formData) {
@@ -99,6 +107,21 @@ export class ParatranzClient {
 
   put(path, body, query) {
     return this.request('PUT', path, {body, query})
+  }
+
+  // 以 Token 所属用户的网站会话写入，使修改记为该用户的编辑
+  async putAsUser(path, body) {
+    const sid = await this.#session.getSid()
+    try {
+      return await this.request('PUT', path, {body, sid, redirect: 'error'})
+    } catch (err) {
+      if (err.status !== 401) {
+        throw err
+      }
+    }
+    // 401 表示会话已失效、写入未执行，换新会话重试一次是安全的
+    const fresh = await this.#session.getSid(sid)
+    return this.request('PUT', path, {body, sid: fresh, redirect: 'error'})
   }
 
   delete(path, query) {

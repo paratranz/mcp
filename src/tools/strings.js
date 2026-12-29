@@ -1,6 +1,7 @@
 import {z} from 'zod'
 import {callTool} from './helpers.js'
 import {createSerialQueue} from '../serial-queue.js'
+import {editAsUser} from './signed-edits.js'
 
 const projectId = z.number().int().positive().describe('Project ID')
 const stringId = z.number().int().positive().describe('String ID')
@@ -10,8 +11,12 @@ const FILTER_OPERATORS = 'Field suffix operators: "=" fuzzy (default), "!=", "@=
   '"^=" starts with, "$=" ends with, "~=" regex, "!@=", "!^=", "!$=", "!~=", ">=", "<=". ' +
   'Searchable fields: key, original, translation, context, text, createdAt, updatedAt.'
 
+const SIGNED_EDIT_NOTE = ' Recorded as an edit by the token user, and read back afterwards: check ' +
+  'notRecordedAsEdit, mismatched and unverified in the result.'
+
 export function registerStringTools(server, client) {
   const serial = createSerialQueue()
+  const updateNote = client.signedEdits ? SIGNED_EDIT_NOTE : ''
 
   server.registerTool('list_strings', {
     title: 'List strings',
@@ -158,7 +163,7 @@ export function registerStringTools(server, client) {
     description: 'Update a single string. Prefer batch_update_strings when updating multiple strings. ' +
       'Requires translator role or above. ' +
       'Changing key/original/context, hiding or locking a string requires manager. ' +
-      'Pass fileId to move the string to another file of the same project.',
+      'Pass fileId to move the string to another file of the same project.' + updateNote,
     inputSchema: {
       projectId,
       stringId,
@@ -174,7 +179,14 @@ export function registerStringTools(server, client) {
     if (!Object.keys(body).length) {
       throw new Error('Provide at least one field to update')
     }
-    return client.put(`/projects/${projectId}/strings/${stringId}`, body)
+    const path = `/projects/${projectId}/strings`
+    if (!client.signedEdits) {
+      return client.put(`${path}/${stringId}`, body)
+    }
+    // 批量接口没有 fileId 参数，移动文件时才走单条接口
+    return editAsUser(client, projectId, [{id: stringId, ...body}], items => body.fileId === undefined
+      ? client.putAsUser(path, {op: 'edit', items})
+      : client.putAsUser(`${path}/${stringId}`, body))
   }))
 
   server.registerTool('batch_update_strings', {
@@ -182,7 +194,7 @@ export function registerStringTools(server, client) {
     description: 'Batch update up to 1000 strings in one request; prefer this over update_string ' +
       'for multiple strings. Requires translator role or above. ' +
       'Changing key/original/context requires manager; marking strings as checked/reviewed or ' +
-      'editing checked strings requires reviewer role. Deletion is not exposed.',
+      'editing checked strings requires reviewer role. Deletion is not exposed.' + updateNote,
     inputSchema: {
       projectId,
       items: z.array(z.object({
@@ -194,6 +206,10 @@ export function registerStringTools(server, client) {
         context: z.string().optional().describe('String context; manager only')
       })).min(1).max(1000).describe('Strings to update')
     }
-  }, ({projectId, items}) => callTool(() =>
-    client.put(`/projects/${projectId}/strings`, {op: 'edit', items})))
+  }, ({projectId, items}) => callTool(() => {
+    const path = `/projects/${projectId}/strings`
+    return client.signedEdits
+      ? editAsUser(client, projectId, items, chunk => client.putAsUser(path, {op: 'edit', items: chunk}))
+      : client.put(path, {op: 'edit', items})
+  }))
 }

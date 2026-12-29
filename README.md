@@ -16,6 +16,7 @@ ParaTranz 的 MCP（Model Context Protocol）服务器，通过 stdio 运行，�
 | `PARATRANZ_TOKEN` | 是 | - | ParaTranz API Token |
 | `PARATRANZ_API_BASE` | 否 | `https://paratranz.cn/api` | API 地址（本地开发可指向 `http://localhost:3002/api`） |
 | `PARATRANZ_TIMEOUT_MS` | 否 | `60000` | 单次请求超时（毫秒） |
+| `PARATRANZ_SIGNED_EDITS` | 否 | 关 | 设为 `1` 时，词条更新记为 Token 所属用户的编辑，见[下文](#将词条更新记为编辑) |
 
 ## 客户端配置示例
 
@@ -100,6 +101,21 @@ yarn test
 - 讨论：`create_issue`、`reply_issue`
 
 写操作按项目角色校验：文件/翻译导入/任务/标签写需管理员，词条写入需翻译者以上，术语创建需成员。归档项目为只读，写操作返回 403，需先取消归档。删除类操作与站内专用接口（加入口令、测试题库）不会暴露。
+
+### 将词条更新记为编辑
+
+用 Token 直接更新词条时，历史记录为导入，且没有编辑者。设置 `PARATRANZ_SIGNED_EDITS=1` 后，
+`update_string` 与 `batch_update_strings` 会先用同一个 Token 向 `/oauth/token` 换取网站会话，再以该会话写入：
+
+- 其他工具仍使用 Token；会话只保存在内存中
+- 换取会话失败时直接报错，不会退回 Token 写入
+- 每 100 条一批，写入后回读，并返回以下结果：
+  - `written`：已写入的条数
+  - `recordedAsEditBy`：译文有变化且有编辑者的条数，按用户 ID 统计
+  - `notRecordedAsEdit`：写入后没有编辑者的词条 ID
+  - `translationUnchanged`：译文没有变化的条数，这类写入不产生编辑记录
+  - `mismatched`：回读结果与提交内容不一致的词条 ID
+  - `unverified`：已写入、但回读失败的词条 ID
 
 ## 发布
 

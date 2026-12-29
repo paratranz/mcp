@@ -16,6 +16,7 @@ An MCP (Model Context Protocol) server for [ParaTranz](https://paratranz.cn). It
 | `PARATRANZ_TOKEN` | Yes | - | ParaTranz API token |
 | `PARATRANZ_API_BASE` | No | `https://paratranz.cn/api` | API base URL (`http://localhost:3002/api` for local development) |
 | `PARATRANZ_TIMEOUT_MS` | No | `60000` | Request timeout in milliseconds |
+| `PARATRANZ_SIGNED_EDITS` | No | off | Set to `1` to record string updates as edits by the token user, see [below](#recording-string-updates-as-edits) |
 
 ## Client configuration
 
@@ -95,6 +96,22 @@ Collaboration:
 - Discussions: `create_issue`, `reply_issue`
 
 Write operations check project roles: file writes, translation imports, tasks and file labels require manager; string writes require translator or above; term creation requires project membership. Archived projects are read-only and reject writes with 403 until unarchived. Destructive operations and site-internal endpoints (join password, application tests) are not exposed.
+
+### Recording string updates as edits
+
+String updates written with the token are recorded as imports without an editor. With
+`PARATRANZ_SIGNED_EDITS=1`, `update_string` and `batch_update_strings` exchange the same token for a
+website session at `/oauth/token` and write with that session:
+
+- All other tools keep using the token, and the session is kept in memory only
+- If no session can be opened, the call fails instead of falling back to the token
+- Strings are written 100 at a time and read back. The result contains:
+  - `written`: number of strings written
+  - `recordedAsEditBy`: changed strings that have an editor, counted per user ID
+  - `notRecordedAsEdit`: IDs that have no editor after the write
+  - `translationUnchanged`: strings whose translation did not change, which creates no edit record
+  - `mismatched`: IDs whose content differs from what was submitted
+  - `unverified`: IDs that were written but could not be read back
 
 ## Publishing
 
